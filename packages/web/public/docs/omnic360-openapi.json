@@ -1,0 +1,247 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "OmniC360 Integration API",
+    "version": "2.0.0",
+    "description": "Create customer escalation tickets from chatbot or IVR. The internal agent and administrator console uses a separate typed RPC interface. Ticket IDs in receipts and customer contact IDs in requests are integers. Legacy string identifiers are not accepted."
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "paths": {
+    "/api/v1/tickets": {
+      "post": {
+        "operationId": "createTicket",
+        "summary": "Create or retry a chatbot or IVR escalation",
+        "security": [
+          {
+            "IntegrationKey": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "X-Environment",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,31}$"
+            },
+            "description": "Stable environment key that must match the integration key. Built-ins are dev, qa, and prod; workspaces may configure additional keys."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$"
+            },
+            "description": "Reuse the same key for retries of the same escalation."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TicketInput"
+              },
+              "example": {
+                "source": "ivr",
+                "subject": "Caller requested an escalation",
+                "description": "Caller did not reach the billing menu.",
+                "priority": "high"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Original ticket receipt returned for an identical retry",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "Ticket created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Integration key is invalid for the requested environment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Environment is disabled or unavailable for new tickets; identical retries still return the original receipt.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Idempotency key is already used with a different payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid headers or payload",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "IntegrationKey": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "TicketInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "source",
+          "subject",
+          "description"
+        ],
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "chatbot",
+              "ivr"
+            ]
+          },
+          "subject": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 160,
+            "description": "Stable, required key even when an administrator changes its display label."
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "description": "Stable, required key even when an administrator changes its display label."
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "low",
+              "normal",
+              "high",
+              "urgent"
+            ],
+            "default": "normal"
+          },
+          "contact": {
+            "type": "string",
+            "maxLength": 160,
+            "description": "Original contact text. If it matches a contact email in the integration key’s workspace, that contact is linked unless an explicit valid contact ID is supplied."
+          },
+          "customer_contact_id": {
+            "type": "integer",
+            "minimum": 10000000,
+            "maximum": 99999999,
+            "example": 10000000,
+            "description": "Eight-digit contact ID in the integration key’s workspace. If the ID and contact email do not identify a workspace contact, the workspace’s Unverified contact record is used. UUIDs and quoted numbers are rejected."
+          },
+          "external_reference": {
+            "type": "string",
+            "maxLength": 160
+          },
+          "custom_fields": {
+            "type": "object",
+            "maxProperties": 50,
+            "description": "Optional values keyed by the custom field keys configured for the integration key’s workspace. Omit unanswered fields. Numbers must be JSON numbers, dates must be YYYY-MM-DD strings, and dropdown values must match a configured choice exactly. Unknown keys or invalid values return 422 on new requests.",
+            "propertyNames": {
+              "pattern": "^[a-z][a-z0-9_]{0,39}$"
+            },
+            "additionalProperties": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                {
+                  "type": "number"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "Receipt": {
+        "type": "object",
+        "required": [
+          "id",
+          "environment",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1000,
+            "maximum": 9007199254740991,
+            "example": 1000,
+            "description": "Sequential numeric ticket ID, returned on both creation and retry."
+          },
+          "environment": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]{0,31}$"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": [
+          "detail"
+        ],
+        "properties": {
+          "detail": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
